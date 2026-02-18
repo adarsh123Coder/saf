@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minimal AI Editor</title>
+    <!-- Puter JS SDK for AI capabilities -->
+    <script src="https://js.puter.com/v2/"></script>
+    <style>
+        :root {
+            --bg-color: #f9f9f9;
+            --border-color: #e0e0e0;
+            --primary-color: #2563eb;
+            --danger-bg: #fee2e2;
+            --danger-text: #991b1b;
+            --success-bg: #dcfce7;
+            --success-text: #166534;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            color: #333;
+        }
+
+        /* Top Bar Navigation */
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 20px;
+            background: #fff;
+            border-bottom: 1px solid var(--border-color);
+            z-index: 10;
+        }
+
+        .logo { font-weight: 700; font-size: 1.1rem; color: #111; }
+
+        /* Main Layout */
+        main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* Left Sidebar (AI Mode) */
+        #sidebar {
+            width: 300px;
+            background: #fff;
+            border-right: 1px solid var(--border-color);
+            display: none; /* Hidden by default */
+            flex-direction: column;
+            padding: 20px;
+            gap: 15px;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.02);
+        }
+
+        #sidebar.active { display: flex; }
+
+        /* Center Editor Area */
+        #editor-wrapper {
+            flex: 1;
+            position: relative;
+            background: #fff;
+        }
+
+        textarea#code-editor {
+            width: 100%;
+            height: 100%;
+            border: none;
+            padding: 25px;
+            font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+            font-size: 14px;
+            line-height: 1.5;
+            outline: none;
+            resize: none;
+            box-sizing: border-box;
+            background: #fff;
+        }
+
+        /* Diff Overlay UI */
+        #diff-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(255, 255, 255, 0.98);
+            display: none;
+            padding: 40px;
+            flex-direction: column;
+            overflow-y: auto;
+            z-index: 20;
+        }
+
+        .diff-container {
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            overflow: hidden;
+            margin-bottom: 20px;
+        }
+
+        .diff-block {
+            padding: 15px;
+            font-family: monospace;
+            white-space: pre-wrap;
+            font-size: 13px;
+        }
+
+        .old-code { background: var(--danger-bg); color: var(--danger-text); border-bottom: 1px solid var(--border-color); }
+        .new-code { background: var(--success-bg); color: var(--success-text); }
+
+        /* Shared Components */
+        .btn {
+            padding: 8px 16px;
+            border-radius: 6px;
+            border: 1px solid var(--border-color);
+            background: #fff;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 500;
+            transition: all 0.2s;
+        }
+
+        .btn:hover { background: #f3f4f6; }
+        .btn-primary { background: var(--primary-color); color: #fff; border: none; }
+        .btn-primary:hover { background: #1d4ed8; }
+        
+        #ai-input {
+            width: 100%;
+            height: 120px;
+            padding: 12px;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            font-family: inherit;
+            resize: none;
+            outline: none;
+        }
+
+        .loader {
+            display: none;
+            font-size: 12px;
+            color: #666;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="logo">AI Code Editor</div>
+        <div style="display: flex; gap: 10px;">
+            <button class="btn" onclick="toggleSidebar()">AI Mode</button>
+            <button class="btn btn-primary" onclick="openPreview()">Preview</button>
+        </div>
+    </header>
+
+    <main>
+        <div id="sidebar">
+            <h3 style="margin-top: 0;">AI Instructions</h3>
+            <p style="font-size: 13px; color: #666;">Describe a specific change you want to make to the code.</p>
+            <textarea id="ai-input" placeholder="e.g. Change the button color to emerald green or change the text to 'Hello World'"></textarea>
+            <button class="btn btn-primary" onclick="handleAIRun()">Run AI</button>
+            <div id="ai-status" class="loader">AI is thinking...</div>
+        </div>
+
+        <div id="editor-wrapper">
+            <textarea id="code-editor" spellcheck="false"></textarea>
+
+            <div id="diff-overlay">
+                <h2 style="margin-top: 0;">Review Changes</h2>
+                <div class="diff-container">
+                    <div class="diff-block old-code" id="diff-old"></div>
+                    <div class="diff-block new-code" id="diff-new"></div>
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button class="btn btn-primary" onclick="acceptChanges()">Accept</button>
+                    <button class="btn" onclick="hideDiff()">Decline</button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const editor = document.getElementById('code-editor');
+        const sidebar = document.getElementById('sidebar');
+        const diffOverlay = document.getElementById('diff-overlay');
+        const aiStatus = document.getElementById('ai-status');
+        
+        let activeSuggestion = { old: "", new: "" };
+
+        // Default Content Initialization
+        const initialContent = `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <script src="https://cdn.tailwindcss.com"><\/script>
+    <title>Preview Page</title>
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen">
+    <div class="text-center p-8 bg-white rounded-xl shadow-lg">
+        <h1 class="text-2xl font-bold mb-4 text-gray-800">Minimal Template</h1>
+        <button id="main-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-6 rounded-full transition duration-300">
+            Click Me
+        </button>
+    </div>
+</body>
+</html>`;
+
+        editor.value = initialContent;
+
+        // UI Interactions
+        function toggleSidebar() {
+            sidebar.classList.toggle('active');
+        }
+
+        function openPreview() {
+            const blob = new Blob([editor.value], { type: 'text/html' });
+            const url = URL.createObjectURL(blob);
+            window.open(url, '_blank');
+        }
+
+        function showDiff(oldText, newText) {
+            document.getElementById('diff-old').textContent = oldText || "(Nothing removed)";
+            document.getElementById('diff-new').textContent = newText || "(Nothing added)";
+            diffOverlay.style.display = 'flex';
+        }
+
+        function hideDiff() {
+            diffOverlay.style.display = 'none';
+        }
+
+        function acceptChanges() {
+            const currentCode = editor.value;
+            // Strict replacement of the old snippet with the new one
+            if (currentCode.includes(activeSuggestion.old)) {
+                editor.value = currentCode.replace(activeSuggestion.old, activeSuggestion.new);
+            } else {
+                alert("Error: The original snippet was not found in the editor. The code might have changed.");
+            }
+            hideDiff();
+        }
+
+        // AI Logic
+        async function handleAIRun() {
+            const prompt = document.getElementById('ai-input').value;
+            if (!prompt.trim()) return;
+
+            aiStatus.style.display = 'block';
+            
+            const systemPrompt = `You are a code editor AI.
+            The user will provide a code snippet and an instruction.
+            You must return a JSON object with two keys:
+            - "old": the exact substring of the original code to be replaced.
+            - "new": the replacement code.
+            Return ONLY the JSON. No conversation.
+            
+            Current Editor Content:
+            ${editor.value}`;
+
+            try {
+                // Using Puter AI Chat
+                const response = await puter.ai.chat(prompt, { 
+                    model: "gpt-5.2",
+                    systemInstruction: systemPrompt
+                });
+
+                const content = response.message.content.trim();
+                
+                // Parse the expected JSON format
+                try {
+                    const data = JSON.parse(content);
+                    activeSuggestion = data;
+                    showDiff(data.old, data.new);
+                } catch (parseError) {
+                    console.error("AI returned non-JSON response:", content);
+                    alert("The AI did not return a valid change format. Try rephrasing.");
+                }
+
+            } catch (error) {
+                console.error("Puter AI Error:", error);
+                alert("AI call failed. Please try again.");
+            } finally {
+                aiStatus.style.display = 'none';
+            }
+        }
+    </script>
+</body>
+</html>
